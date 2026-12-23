@@ -1,0 +1,290 @@
+
+<script>
+const video = document.getElementById("video");
+const canvas = document.getElementById("output");
+const ctx = canvas.getContext("2d");
+
+const feedback = document.getElementById("feedback");
+const angleDisplay = document.getElementById("angle");
+const repsDisplay = document.getElementById("reps");
+
+let reps = 0;
+let phase = "down";
+let baselineElbowX = null;
+
+// Calculate angle using actual pixel coordinates
+function calculateAngle(a, b, c) {
+  const ax = (a.x - b.x) * canvas.width;
+  const ay = (a.y - b.y) * canvas.height;
+
+  const cx = (c.x - b.x) * canvas.width;
+  const cy = (c.y - b.y) * canvas.height;
+
+  const dot = ax * cx + ay * cy;
+
+  const magA = Math.hypot(ax, ay);
+  const magC = Math.hypot(cx, cy);
+
+  if (magA === 0 || magC === 0) return 0;
+
+  const cosine = Math.max(-1, Math.min(1, dot / (magA * magC)));
+
+  return Math.acos(cosine) * 180 / Math.PI;
+}
+
+// Find the more visible arm automatically
+function getVisibleArm(lm) {
+  const left = [11, 13, 15];
+  const right = [12, 14, 16];
+
+  function visibilityScore(indices) {
+    return Math.min(...indices.map(i => lm[i].visibility));
+  }
+
+  return visibilityScore(left) >= visibilityScore(right)
+    ? { shoulder: 11, elbow: 13, wrist: 15, hip: 23 }
+    : { shoulder: 12, elbow: 14, wrist: 16, hip: 24 };
+}
+
+// Draw full body skeleton and joint angles
+function drawFullBody(lm) {
+    // Draw all detected landmarks
+    lm.forEach((point, index) => {
+        if (point.visibility < 0.3) return;
+
+        const x = point.x * canvas.width;
+        const y = point.y * canvas.height;
+
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, 2 * Math.PI);
+        ctx.fillStyle = "lime";
+        ctx.fill();
+
+        ctx.fillStyle = "white";
+        ctx.font = "12px Arial";
+        ctx.fillText(index, x + 8, y);
+    });
+
+    // Draw skeleton connections
+    drawConnectors(
+        ctx,
+        lm,
+        Pose.POSE_CONNECTIONS,
+        {
+            color: "#00E5FF",
+            lineWidth: 4
+        },
+        0.3
+    );
+}
+// function drawFullBody(lm) {
+
+//   // Connected skeleton
+//   drawConnectors(
+//     ctx,
+//     lm,
+//     Pose.POSE_CONNECTIONS,
+//     {
+//       color: "#00E5FF",
+//       lineWidth: 4
+//     },
+//     0.5
+//   );
+
+//   // Body landmarks
+//   drawLandmarks(
+//     ctx,
+//     lm,
+//     {
+//       color: "#FFFFFF",
+//       fillColor: "#00FF88",
+//       lineWidth: 2,
+//       radius: 5
+//     },
+//     0.5
+//   );
+
+//   // Elbows and knees
+//   const joints = [
+//     { a: 11, b: 13, c: 15, name: "L Elbow" },
+//     { a: 12, b: 14, c: 16, name: "R Elbow" },
+//     { a: 23, b: 25, c: 27, name: "L Knee" },
+//     { a: 24, b: 26, c: 28, name: "R Knee" }
+//   ];
+
+//   joints.forEach(j => {
+
+//     const A = lm[j.a];
+//     const B = lm[j.b];
+//     const C = lm[j.c];
+
+//     if (
+//       A.visibility < 0.5 ||
+//       B.visibility < 0.5 ||
+//       C.visibility < 0.5
+//     ) return;
+
+//     const angle = calculateAngle(A, B, C);
+
+//     const x = B.x * canvas.width;
+//     const y = B.y * canvas.height;
+
+//     const a1 = Math.atan2(
+//       (A.y - B.y) * canvas.height,
+//       (A.x - B.x) * canvas.width
+//     );
+
+//     const a2 = Math.atan2(
+//       (C.y - B.y) * canvas.height,
+//       (C.x - B.x) * canvas.width
+//     );
+
+//     let diff = a2 - a1;
+
+//     while (diff > Math.PI) diff -= 2 * Math.PI;
+//     while (diff < -Math.PI) diff += 2 * Math.PI;
+
+//     // Angle arc
+//     ctx.beginPath();
+//     ctx.arc(x, y, 25, a1, a1 + diff, diff < 0);
+//     ctx.strokeStyle = "#FFB800";
+//     ctx.lineWidth = 3;
+//     ctx.stroke();
+
+//     // Angle label
+//     ctx.font = "bold 14px Arial";
+//     ctx.fillStyle = "#FFFFFF";
+//     ctx.fillText(
+//       `${Math.round(angle)}°`,
+//       x + 25,
+//       y - 20
+//     );
+//   });
+// }
+
+function onResults(results) {
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.drawImage(
+    results.image,
+    0, 0,
+    canvas.width,
+    canvas.height
+  );
+
+  if (!results.poseLandmarks) {
+    feedback.textContent = "Move into camera view.";
+    return;
+  }
+
+  const lm = results.poseLandmarks;
+
+  // Draw the entire visible body
+  drawFullBody(lm);
+
+  // Select whichever arm is more visible
+  const arm = getVisibleArm(lm);
+
+  const shoulder = lm[arm.shoulder];
+  const elbow = lm[arm.elbow];
+  const wrist = lm[arm.wrist];
+  const hip = lm[arm.hip];
+
+  if (
+    shoulder.visibility < 0.5 ||
+    elbow.visibility < 0.5 ||
+    wrist.visibility < 0.5 ||
+    hip.visibility < 0.5
+  ) {
+    feedback.textContent =
+      "Keep at least one complete arm visible.";
+    angleDisplay.textContent = "--";
+    return;
+  }
+
+  // Elbow angle
+  const angle = calculateAngle(
+    shoulder, elbow, wrist
+  );
+
+  angleDisplay.textContent = Math.round(angle);
+
+  // Establish reference elbow position
+  if (baselineElbowX === null && angle > 140) {
+    baselineElbowX = elbow.x;
+  }
+
+  // Approximate torso inclination
+  const torsoLean = Math.atan2(
+    Math.abs(shoulder.x - hip.x) * canvas.width,
+    Math.abs(shoulder.y - hip.y) * canvas.height
+  ) * 180 / Math.PI;
+
+  // Elbow displacement
+  const elbowMovement = baselineElbowX === null
+    ? 0
+    : Math.abs(elbow.x - baselineElbowX);
+
+  let message = "Good form. Keep going!";
+
+  if (torsoLean > 35) {
+    message = "Check your posture. Keep your torso stable.";
+  }
+  else if (elbowMovement > 0.06) {
+    message = "Keep your upper arm stationary.";
+  }
+  else if (angle < 55 && phase === "down") {
+    message = "Good curl! Slowly lower the dumbbell.";
+  }
+
+  // Rep counting
+  if (angle > 150) {
+    phase = "down";
+    baselineElbowX = elbow.x;
+  }
+
+  if (angle < 55 && phase === "down") {
+    phase = "up";
+    reps++;
+    repsDisplay.textContent = reps;
+  }
+
+  feedback.textContent = message;
+}
+
+// Initialize MediaPipe
+const pose = new Pose({
+  locateFile: file =>
+    `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+});
+
+pose.setOptions({
+  modelComplexity: 1,
+  smoothLandmarks: true,
+  enableSegmentation: false,
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.6
+});
+
+pose.onResults(onResults);
+
+// Start camera
+document.getElementById("start").onclick = async () => {
+  try {
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        await pose.send({ image: video });
+      },
+      width: 640,
+      height: 480
+    });
+
+    await camera.start();
+    feedback.textContent = "Camera active. Start exercising!";
+
+  } catch (error) {
+    feedback.textContent = "Camera error: " + error.message;
+  }
+};
+</script>
